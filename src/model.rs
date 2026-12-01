@@ -19,7 +19,7 @@ pub struct Rect {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WindowInfo {
-    /// The Win32 window handle as a number.
+    /// The system's window id: the Win32 handle, the CGWindowID or the X11 window.
     pub id: u64,
     pub title: String,
     /// Executable name; empty when the process cannot be opened (elevated processes).

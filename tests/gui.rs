@@ -8,7 +8,8 @@ fn gui_is_refused_where_there_is_no_app() {
     if cfg!(any(windows, target_os = "macos")) {
         return;
     }
-    let output = recdr().arg("gui").output().unwrap();
+    // On Linux there is none without an X server, and the release build has none at all.
+    let output = recdr().arg("gui").env_remove("DISPLAY").output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         json(&output.stderr)["error"]["code"],

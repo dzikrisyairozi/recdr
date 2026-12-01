@@ -44,9 +44,14 @@ pub enum Error {
     #[error("encoding failed: {0}")]
     EncodeFailed(String),
     #[error(
-        "window, region and monitor capture need Windows or macOS; on this system recdr records browser tabs with --cdp"
+        "window, region and monitor capture need Windows, macOS or an X11 session on Linux (not Wayland), with DISPLAY set; here recdr records browser tabs with --cdp"
     )]
     UnsupportedPlatform,
+    /// A build without the app, such as the static Linux release.
+    #[error(
+        "this build has no desktop app; on Linux, build recdr with the GNU target (cargo install recdr)"
+    )]
+    NoApp,
     #[error("could not connect to the browser: {0}")]
     CdpConnectFailed(String),
     #[error(
@@ -82,7 +87,7 @@ impl Error {
             Error::TooManyFrames(_) => "too_many_frames",
             Error::CaptureFailed(_) => "capture_failed",
             Error::EncodeFailed(_) => "encode_failed",
-            Error::UnsupportedPlatform => "unsupported_platform",
+            Error::UnsupportedPlatform | Error::NoApp => "unsupported_platform",
             Error::CdpConnectFailed(_) => "cdp_connect_failed",
             Error::PermissionDenied => "permission_denied",
             Error::ManagedInstall(_) => "managed_install",
@@ -223,13 +228,14 @@ mod tests {
             (Error::CaptureFailed(String::new()), "capture_failed"),
             (Error::EncodeFailed(String::new()), "encode_failed"),
             (Error::UnsupportedPlatform, "unsupported_platform"),
+            (Error::NoApp, "unsupported_platform"),
             (Error::CdpConnectFailed(String::new()), "cdp_connect_failed"),
             (Error::PermissionDenied, "permission_denied"),
             (Error::ManagedInstall(String::new()), "managed_install"),
             (Error::UpdateFailed(String::new()), "update_failed"),
             (Error::Io(std::io::Error::other("x")), "io_error"),
         ];
-        assert_eq!(all.len(), 21);
+        assert_eq!(all.len(), 22);
         for (error, code) in &all {
             assert_eq!(error.code(), *code);
             let expected_exit = if *code == "usage" { 2 } else { 1 };

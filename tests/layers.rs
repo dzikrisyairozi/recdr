@@ -88,6 +88,10 @@ fn rule_2_each_front_end_library_stays_in_its_front_end() {
         &["eframe", "egui", "rfd::"],
         &["src/gui/app.rs", "src/gui/overlay.rs", "src/gui/editor.rs"],
     );
+    forbid(
+        &["x11rb"],
+        &["src/capture/x11.rs", "src/capture/record_ext.rs"],
+    );
     forbid(&["screencapturekit"], &["src/capture/macos.rs"]);
     forbid(
         &["objc2_core_graphics"],
@@ -104,7 +108,7 @@ fn rule_2_each_front_end_library_stays_in_its_front_end() {
 }
 
 #[test]
-fn rule_3_unsafe_only_in_seven_files() {
+fn rule_3_unsafe_only_in_eight_files() {
     forbid(
         &["unsafe"],
         &[
@@ -115,6 +119,7 @@ fn rule_3_unsafe_only_in_seven_files() {
             "src/encode/avf.rs",
             "src/capture/macos.rs",
             "src/capture/tap.rs",
+            "src/capture/shm.rs",
         ],
     );
 }

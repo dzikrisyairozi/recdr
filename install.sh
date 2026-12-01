@@ -95,6 +95,6 @@ if [ "$os" = Darwin ]; then
 fi
 if [ "$os" = Linux ]; then
   command -v ffmpeg >/dev/null || echo "ffmpeg is not on PATH; MP4 needs it"
-  echo "on Linux recdr records browser tabs only"
+  echo "on Linux desktop recording needs an X11 session; tab recording works everywhere"
 fi
 echo "claude mcp add recdr -- recdr mcp"

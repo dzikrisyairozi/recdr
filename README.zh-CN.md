@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/b903fcf5-294d-473d-a2af-de5e2ef5af6f
 
 recdr 可以录制一个窗口、一块区域、一台显示器或一个 Chrome 标签页。你得到 GIF 或 MP4。**你的 agent 得到画面发生变化的那些帧**，外加一张缩略图总览（contact sheet）和一份变化记录，通过 CLI 或 MCP 获取。
 
-窗口、区域和显示器支持 Windows 和 macOS；浏览器标签页支持 Windows、macOS 和 Linux。
+窗口、区域和显示器支持 Windows、macOS 和 Linux（X11）；浏览器标签页支持 Windows、macOS 和 Linux。
 
 做这个工具的原因是：浏览器工具只能给 agent 截图，给不了录像。有了 recdr，agent 可以开始录制，运行测试或点击走完一个流程，停止录制，然后查看发生了什么。
 
@@ -90,7 +90,7 @@ recdr record --cdp chrome --tab checkout --duration 10s
 
 供贡献者使用，或者用于从源码检出目录运行 recdr。
 
-需要 Rust 1.98 或更高版本。桌面目标（窗口、区域、显示器）需要 Windows 10 1903 或更高版本（推荐 Windows 11），或 macOS 14 或更高版本。在 macOS 上构建需要 Xcode 命令行工具（`xcode-select --install`），不需要完整的 Xcode。标签页目标可在 Windows、Linux 和 macOS 上运行，需要一个打开了远程调试的 Chromium 内核浏览器。
+需要 Rust 1.98 或更高版本。桌面目标（窗口、区域、显示器）需要 Windows 10 1903 或更高版本（推荐 Windows 11）、macOS 14 或更高版本，或带有 X11 会话的 Linux。在 macOS 上构建需要 Xcode 命令行工具（`xcode-select --install`），不需要完整的 Xcode。标签页目标可在 Windows、Linux 和 macOS 上运行，需要一个打开了远程调试的 Chromium 内核浏览器。
 
 ```
 cargo build --release
@@ -100,7 +100,19 @@ cargo build --release
 
 MP4 输出在 Windows（Media Foundation）和 macOS（AVFoundation）上使用系统自带的 H.264 编码器，在 Linux 上使用 `PATH` 中的 `ffmpeg`。Windows "N" 版本在安装 Media Feature Pack 之前没有 Media Foundation 编码器。在 Windows 上，每个 MP4 至少为 160 x 120（更小的录制会补上黑色的列和行），并带有一条静音 AAC 音轨，这两点都来自 `windows-capture` 编码器。
 
-在 Linux 上，`windows`、`monitors` 和桌面目标会以 `unsupported_platform` 失败。在 Linux 上，`--` 之后的命令不经过 shell 运行，需要 shell 时请写成 `-- sh -c "npm test && echo done"`。
+在 Linux 上，`--` 之后的命令不经过 shell 运行，需要 shell 时请写成 `-- sh -c "npm test && echo done"`。
+
+<a id="linux"></a>
+### Linux
+
+桌面目标需要 X11 会话：X 服务器要有 RANDR 1.5、Composite 和 XFixes 扩展，并且设置了 `DISPLAY`。在 Wayland 上或没有显示时，`windows`、`monitors` 和桌面目标会以 `unsupported_platform` 失败；标签页目标在任何环境下都可用。无需安装其他东西，release 二进制文件就包含这些功能。
+
+- 窗口按它自己绘制的内容录制，被其他窗口遮挡时也一样。窗口管理器添加的标题栏和边框不包含在内，因为合成器把它们画在屏幕上，而不是画在窗口里。
+- `recdr windows` 中的 `minimized` 对任何不在屏幕上的窗口都为 true。这样的窗口会被拒绝并返回 `target_minimized`；录制开始后才最小化的窗口，那段时间不会保存任何帧。
+- 点击来自 RECORD 扩展，只请求鼠标按键。没有这个扩展时录制仍会进行，只是不记录点击，并在 stderr 上说明。
+- `recdr gui` 包含在 GNU 目标的构建中（`cargo install recdr`、`cargo build`），不包含在安装脚本和 Homebrew 下载的静态 release 二进制文件中：应用要加载系统的 X11 和 OpenGL 库，静态二进制文件做不到。
+
+测试环境：Ubuntu 22.04.5 LTS（内核 6.8，x86_64），X11 上的 KDE Plasma 5.24.7 和 KWin，一台 160 DPI 的 1920x1080 显示器，Intel Core i5-1135G7 和 Iris Xe 显卡（Mesa 23.2.1），ffmpeg 4.4.2。测试了窗口和区域录制、GIF 和 MP4，以及应用的取景框和工具栏能在正确位置打开。显示器录制、点击位置，以及在应用中移动、录制和编辑，是用同一版本的 KWin 在虚拟显示（Xvfb）上测试的；桌面测试在那里用 openbox 也能通过。其他发行版和桌面环境以及多显示器尚未试过。
 
 <a id="macos-permissions"></a>
 ### macOS 权限
@@ -129,7 +141,7 @@ recdr mark   <id> "<label>"         Add a labelled marker at the current time
 recdr status [<id>]                 State of one recording, or of all in the output root
 recdr frames <id> (--at 1200ms,2s | --every 500ms | --keyframes) [--max-width 1024]
 recdr export <id> --file <out.gif|out.mp4> [--from 2s] [--until 5s] [--crop x,y,w,h]
-recdr gui                           Open the desktop app (Windows and macOS)
+recdr gui                           Open the desktop app (Windows, macOS, Linux X11)
 recdr mcp                           Run the MCP server on stdio
 recdr update [--check]              Install the newest release over this binary
 ```
@@ -209,7 +221,7 @@ recdr export 20261118-143502-1a2b --file cut.gif --from 2s --until 5s --crop 0,0
 <a id="the-app"></a>
 ## 桌面应用
 
-`recdr gui` 会在其他窗口之上打开一个取景框和一条工具栏，支持 Windows 和 macOS。拖动工具栏可以移动取景框，拖动边缘和角可以调整大小，也可以在目标菜单中选择一个窗口，让取景框套住它。录制和停止按钮录制的是取景框内的内容；录制时取景框变成红色。停止后会打开一个编辑器：它可以播放录制，用时间轴上的两个手柄裁剪时间，在画面上拖出矩形来裁切画面，并通过 `recdr export` 保存为 GIF 或 MP4。“新录制”会回到取景框。
+`recdr gui` 会在其他窗口之上打开一个取景框和一条工具栏，支持 Windows、macOS 和 Linux（X11；参见 [Linux](#linux)）。拖动工具栏可以移动取景框，拖动边缘和角可以调整大小，也可以在目标菜单中选择一个窗口，让取景框套住它。录制和停止按钮录制的是取景框内的内容；录制时取景框变成红色。停止后会打开一个编辑器：它可以播放录制，用时间轴上的两个手柄裁剪时间，在画面上拖出矩形来裁切画面，并通过 `recdr export` 保存为 GIF 或 MP4。“新录制”会回到取景框。
 
 应用以 `--format none` 把录制写入输出根目录，默认是 `./.recdr`，因此应用的快捷方式应当传入 `--out`。它生成的每一段录制都是普通录制：`recdr status`、`frames` 和 `export` 都可以用于它，在终端中执行 `recdr stop <id>` 会结束录制并打开编辑器。
 
@@ -283,7 +295,7 @@ $ recdr tabs --cdp ws://127.0.0.1:53122/devtools/browser/0e2d5f44-...
 | `too_many_frames` | `get_frames` 将返回超过 8 帧。 |
 | `capture_failed` | 采集源失败。 |
 | `encode_failed` | 写入 GIF 或 MP4 失败，或者在录制前发现系统没有可用的 H.264 编码器。 |
-| `unsupported_platform` | 在 Linux 上使用 `windows`、`monitors` 或桌面目标。 |
+| `unsupported_platform` | 在没有 X11 会话的 Linux 上使用 `windows`、`monitors`、`gui` 或桌面目标，或在不含桌面应用的构建中使用 `gui`。 |
 | `permission_denied` | macOS 没有授予启动 recdr 的程序屏幕录制权限。 |
 | `cdp_connect_failed` | 无法连接到浏览器，浏览器不支持 CDP，或 30 秒内没有响应。 |
 | `managed_install` | 对 Homebrew 或 cargo 安装的副本执行 `recdr update`；消息中会给出应当运行的命令。 |
@@ -295,7 +307,7 @@ $ recdr tabs --cdp ws://127.0.0.1:53122/devtools/browser/0e2d5f44-...
 
 ```
 cargo test
-cargo test --test desktop -- --ignored --test-threads=1      # Windows and macOS; records the real screen
+cargo test --test desktop -- --ignored --test-threads=1      # records the real screen; Linux needs X11 and a window manager
 cargo test --test browser -- --ignored --test-threads=1      # starts headless Chrome
 ```
 
@@ -340,7 +352,7 @@ claude mcp add recdr -- /path/to/recdr mcp
 - 从不记录键盘输入。
 - 尚未在未安装 Media Feature Pack 的 Windows "N" 版本上试过 MP4 路径。recdr 在录制前会检查是否有可用的编码器，因此预期结果是在采集任何内容之前返回 `encode_failed`。
 - 测试通过文件头以及用 ffmpeg 解码帧来检查 MP4 文件。Windows 生成的 MP4 可以在 Chrome 中播放，也能在 Windows 媒体组件中打开；QuickTime Player 和 Safari 尚未检查。
-- 桌面应用需要 Windows 或 macOS；在 Linux 上 `recdr gui` 会以 `unsupported_platform` 失败。它录制区域或窗口，不能录制显示器或标签页。套在窗口上的取景框在窗口移动时会留在原位。
+- 桌面应用需要 Windows、macOS 或 Linux 上的 X11 会话。它录制区域或窗口，不能录制显示器或标签页。套在窗口上的取景框在窗口移动时会留在原位。
 - 在 Windows 11 上，应用的四个边框窗口各有一圈由系统绘制的细灰色轮廓和圆角端点，egui 无法关闭它们。
 - 在 macOS 上，尚未试过取景框在全屏应用（它有自己的空间）之上的表现。
 

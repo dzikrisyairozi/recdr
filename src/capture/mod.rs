@@ -6,10 +6,16 @@ mod fake;
 mod hook;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+mod record_ext;
+#[cfg(target_os = "linux")]
+mod shm;
 #[cfg(target_os = "macos")]
 mod tap;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "linux")]
+mod x11;
 
 use std::time::Duration;
 
@@ -168,7 +174,19 @@ fn desktop_source(
     )?))
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+fn desktop_source(
+    resolved: &ResolvedTarget,
+    fps: u32,
+    cursor: bool,
+    clicks: bool,
+) -> Result<Box<dyn CaptureSource>> {
+    Ok(Box::new(x11::X11Source::open(
+        resolved, fps, cursor, clicks,
+    )?))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn desktop_source(
     _resolved: &ResolvedTarget,
     _fps: u32,
@@ -193,7 +211,12 @@ pub fn list_windows() -> Result<Vec<WindowInfo>> {
     macos::list_windows()
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub fn list_windows() -> Result<Vec<WindowInfo>> {
+    x11::list_windows()
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn list_windows() -> Result<Vec<WindowInfo>> {
     Err(Error::UnsupportedPlatform)
 }
@@ -208,9 +231,27 @@ pub fn list_monitors() -> Result<Vec<MonitorInfo>> {
     macos::list_monitors()
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub fn list_monitors() -> Result<Vec<MonitorInfo>> {
+    x11::list_monitors()
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn list_monitors() -> Result<Vec<MonitorInfo>> {
     Err(Error::UnsupportedPlatform)
+}
+
+/// The pointer's place on the screen in pixels, where the app has to ask for it. On X11
+/// a window that moves under a resting pointer is not told the pointer's new place in it.
+#[cfg(target_os = "linux")]
+pub fn pointer() -> Option<(i32, i32)> {
+    x11::pointer()
+}
+
+/// The pointer's place on the screen. Here the app works it out from its own events.
+#[cfg(not(target_os = "linux"))]
+pub fn pointer() -> Option<(i32, i32)> {
+    None
 }
 
 /// Binds a target to one window or monitor from the given lists.

@@ -23,7 +23,7 @@ jobs:
       # ffmpeg is the MP4 encoder on Linux. On macOS it only decodes a frame for the
       # pixel check; Windows needs neither.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb openbox
       - if: runner.os == 'macOS'
         run: brew install ffmpeg
       # One test at a time: the recording tests measure frame rates, and the macOS
@@ -45,6 +45,13 @@ jobs:
         # screen itself shows the page pale at that point (acceptance.md, criterion 5).
         # region_recording_is_the_region_size still checks that criterion's 400x300 size.
         run: cargo test --test desktop -- --ignored --test-threads=1 --show-output --skip region_inside_the_green_page_is_green
+
+      # A virtual X11 screen with a window manager, which lists the windows.
+      - if: runner.os == 'Linux' && !cancelled()
+        run: |
+          xvfb-run -a -s '-screen 0 1280x800x24' sh -c '
+            openbox & sleep 2
+            cargo test --test desktop -- --ignored --test-threads=1 --show-output'
 
   # Runs install.sh against a local copy of the release layout: a fresh install, a
   # second install over it, a pinned version, and a corrupted archive.

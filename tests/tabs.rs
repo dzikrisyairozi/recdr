@@ -150,13 +150,13 @@ mod unsupported {
     use super::{json, recdr};
 
     #[test]
-    fn desktop_commands_are_unsupported_off_windows() {
+    fn desktop_commands_are_unsupported_without_a_display() {
         for args in [
             &["windows"][..],
             &["monitors"],
             &["record", "--monitor", "0", "--duration", "1s"],
         ] {
-            let output = recdr().args(args).output().unwrap();
+            let output = recdr().args(args).env_remove("DISPLAY").output().unwrap();
             assert_eq!(output.status.code(), Some(1), "{args:?}");
             assert_eq!(
                 json(&output.stderr)["error"]["code"],

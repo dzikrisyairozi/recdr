@@ -1,5 +1,5 @@
 //! Checks that need a real desktop session. Run with `cargo test --test desktop -- --ignored`.
-#![cfg(any(windows, target_os = "macos"))]
+#![cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #![allow(dead_code)]
 
 mod common;
@@ -648,5 +648,323 @@ mod on_macos {
         got.sort();
         expected.sort();
         assert_eq!(got, expected);
+    }
+}
+
+/// These need an X server and a window manager; `xvfb-run` with openbox is enough.
+#[cfg(target_os = "linux")]
+mod on_linux {
+    use super::*;
+    use common::wait_for_window;
+    use std::time::{Duration, Instant};
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::*;
+    use x11rb::protocol::xtest::ConnectionExt as _;
+    use x11rb::rust_connection::RustConnection;
+    use x11rb::wrapper::ConnectionExt as _;
+
+    const GREEN: u32 = 0x0000_aa00;
+    const BLUE: u32 = 0x0000_00cc;
+    const RED: u32 = 0x00cc_0000;
+
+    /// A window of one color on its own connection, closed with it.
+    struct TestWindow {
+        conn: RustConnection,
+        root: Window,
+        id: Window,
+    }
+
+    impl TestWindow {
+        fn open(title: &str, color: u32, at: (i16, i16, u16, u16), managed: bool) -> Self {
+            let (conn, screen) = x11rb::connect(None).unwrap();
+            let screen = conn.setup().roots[screen].clone();
+            let id = conn.generate_id().unwrap();
+            let aux = CreateWindowAux::new()
+                .background_pixel(color)
+                .override_redirect(u32::from(!managed));
+            let (class, visual) = (WindowClass::INPUT_OUTPUT, screen.root_visual);
+            conn.create_window(
+                screen.root_depth,
+                id,
+                screen.root,
+                at.0,
+                at.1,
+                at.2,
+                at.3,
+                0,
+                class,
+                visual,
+                &aux,
+            )
+            .unwrap();
+            let window = Self {
+                conn,
+                root: screen.root,
+                id,
+            };
+            let name = window.atom("_NET_WM_NAME");
+            let utf8 = window.atom("UTF8_STRING");
+            let pid = window.atom("_NET_WM_PID");
+            let conn = &window.conn;
+            conn.change_property8(PropMode::REPLACE, id, name, utf8, title.as_bytes())
+                .unwrap();
+            let own = [std::process::id()];
+            conn.change_property32(PropMode::REPLACE, id, pid, AtomEnum::CARDINAL, &own)
+                .unwrap();
+            conn.map_window(id).unwrap();
+            conn.sync().unwrap();
+            window
+        }
+
+        /// A window the window manager knows, and its entry in `recdr windows`.
+        fn managed(name: &str, color: u32) -> (Self, Value) {
+            let window = Self::open(&title(name), color, (100, 100, 400, 300), true);
+            wait_for_window(&title(name));
+            // The window manager may still be placing it.
+            std::thread::sleep(Duration::from_millis(700));
+            (window, wait_for_window(&title(name)))
+        }
+
+        fn atom(&self, name: &str) -> Atom {
+            let cookie = self.conn.intern_atom(false, name.as_bytes()).unwrap();
+            cookie.reply().unwrap().atom
+        }
+
+        fn fill(&self, color: u32) {
+            let aux = ChangeWindowAttributesAux::new().background_pixel(color);
+            self.conn.change_window_attributes(self.id, &aux).unwrap();
+            self.conn.clear_area(false, self.id, 0, 0, 0, 0).unwrap();
+            self.conn.sync().unwrap();
+        }
+
+        fn minimize(&self) {
+            let kind = self.atom("WM_CHANGE_STATE");
+            let event = ClientMessageEvent::new(32, self.id, kind, [3, 0, 0, 0, 0]);
+            let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+            self.conn.send_event(false, self.root, mask, event).unwrap();
+            self.conn.sync().unwrap();
+        }
+
+        /// Moves the pointer to a place on the screen and presses a button there, then
+        /// moves away at once: the place of the press must not be the place it went to.
+        fn click(&self, button: u8, x: i16, y: i16) {
+            let fake = |kind, detail, x, y| {
+                self.conn
+                    .xtest_fake_input(kind, detail, 0, self.root, x, y, 0)
+                    .unwrap();
+            };
+            fake(MOTION_NOTIFY_EVENT, 0, x, y);
+            fake(BUTTON_PRESS_EVENT, button, 0, 0);
+            fake(BUTTON_RELEASE_EVENT, button, 0, 0);
+            fake(MOTION_NOTIFY_EVENT, 0, 0, 0);
+            self.conn.sync().unwrap();
+        }
+    }
+
+    fn number(value: &Value) -> i64 {
+        value.as_i64().unwrap()
+    }
+
+    fn manifest(result: &Value) -> Value {
+        json(&std::fs::read(result["manifest"].as_str().unwrap()).unwrap())
+    }
+
+    fn stored_frames(result: &Value) -> Vec<image::RgbaImage> {
+        let dir = std::path::Path::new(result["dir"].as_str().unwrap());
+        manifest(result)["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                image::open(dir.join(f["file"].as_str().unwrap()))
+                    .unwrap()
+                    .to_rgba8()
+            })
+            .collect()
+    }
+
+    fn center(frame: &image::RgbaImage) -> u32 {
+        let [r, g, b, a] = frame.get_pixel(frame.width() / 2, frame.height() / 2).0;
+        assert_eq!(a, 255);
+        u32::from_be_bytes([0, r, g, b])
+    }
+
+    fn start(out: &std::path::Path, window: &Value) -> String {
+        let id = window["id"].to_string();
+        let started = recdr()
+            .args(["start", "--window-id", &id, "--no-cursor", "--out"])
+            .arg(out)
+            .output()
+            .unwrap();
+        ok(&started)["id"].as_str().unwrap().to_owned()
+    }
+
+    fn stop(out: &std::path::Path, id: &str) -> Value {
+        ok(&recdr()
+            .args(["stop", id, "--out"])
+            .arg(out)
+            .output()
+            .unwrap())
+    }
+
+    #[test]
+    #[ignore]
+    fn windows_lists_the_test_window() {
+        let (_window, entry) = TestWindow::managed("list", GREEN);
+        assert_eq!(entry["minimized"], false);
+        assert_eq!(entry["pid"], std::process::id());
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(entry["process"], exe.file_name().unwrap().to_str().unwrap());
+        // Without the title bar and borders the window manager adds.
+        assert_eq!(entry["bounds"]["width"], 400, "{entry}");
+        assert_eq!(entry["bounds"]["height"], 300, "{entry}");
+    }
+
+    #[test]
+    #[ignore]
+    fn monitors_have_one_primary_and_monitor_recordings_their_size() {
+        let listed = ok(&recdr().arg("monitors").output().unwrap());
+        let monitors = listed["monitors"].as_array().unwrap();
+        assert_eq!(monitors.iter().filter(|m| m["primary"] == true).count(), 1);
+        let result = ok(&record("monitor", &["--monitor", "0", "--duration", "1s"]));
+        for side in ["width", "height"] {
+            assert_eq!(result[side], monitors[0]["bounds"][side], "{side}");
+        }
+        assert!(result["frames_stored"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    #[ignore]
+    fn region_inside_the_green_window_is_green() {
+        let (_window, entry) = TestWindow::managed("region", GREEN);
+        let b = &entry["bounds"];
+        let x = number(&b["x"]) + number(&b["width"]) / 2 - 50;
+        let y = number(&b["y"]) + number(&b["height"]) / 2 - 50;
+        let region = format!("{x},{y},100,100");
+        let args = ["--region", &region, "--no-cursor", "--duration", "1s"];
+        let frames = stored_frames(&ok(&record("region", &args)));
+        assert_eq!(frames[0].dimensions(), (100, 100));
+        assert_eq!(center(&frames[0]), GREEN);
+    }
+
+    /// The window's own picture, of the listed size, and one frame while nothing changes.
+    #[test]
+    #[ignore]
+    fn a_covered_window_is_recorded() {
+        let (_window, entry) = TestWindow::managed("covered", GREEN);
+        let side = |name: &str| number(&entry["bounds"][name]);
+        let over = (
+            side("x") as i16,
+            side("y") as i16,
+            side("width") as u16,
+            side("height") as u16,
+        );
+        let _cover = TestWindow::open("cover", RED, over, false);
+        let id = entry["id"].to_string();
+        let args = ["--window-id", &id, "--no-cursor", "--duration", "1s"];
+        let result = ok(&record("covered", &args));
+        for side in ["width", "height"] {
+            assert_eq!(result[side], entry["bounds"][side], "{side}");
+        }
+        let frames = stored_frames(&result);
+        assert_eq!(frames.len(), 1);
+        // Every pixel is the window's own, up to its edges.
+        assert!(frames[0].pixels().all(|p| p.0 == [0, 0xaa, 0, 255]));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_change_is_stored_and_a_resize_fits_the_first_size() {
+        let (window, entry) = TestWindow::managed("change", GREEN);
+        let out = out_dir("change");
+        let id = start(&out, &entry);
+        std::thread::sleep(Duration::from_millis(500));
+        window.fill(BLUE);
+        std::thread::sleep(Duration::from_millis(500));
+        let aux = ConfigureWindowAux::new().width(500).height(200);
+        window.conn.configure_window(window.id, &aux).unwrap();
+        window.conn.sync().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let result = stop(&out, &id);
+        let frames = stored_frames(&result);
+        assert!(frames.len() >= 3, "{} frames", frames.len());
+        assert_eq!(center(&frames[0]), GREEN);
+        assert_eq!(center(frames.last().unwrap()), BLUE);
+        for frame in &frames {
+            assert_eq!(frame.dimensions(), frames[0].dimensions());
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn clicks_are_stored_where_they_were_made() {
+        let (window, entry) = TestWindow::managed("click", GREEN);
+        let out = out_dir("click");
+        let id = start(&out, &entry);
+        std::thread::sleep(Duration::from_millis(400));
+        let b = &entry["bounds"];
+        let (x, y) = (number(&b["x"]) as i16, number(&b["y"]) as i16);
+        window.click(1, x + 60, y + 150);
+        window.click(3, x + 90, y + 160);
+        // The wheel, and a press outside the window.
+        window.click(4, x + 60, y + 150);
+        window.click(2, x + number(&b["width"]) as i16 + 5, y + 150);
+        std::thread::sleep(Duration::from_millis(400));
+        let clicks = manifest(&stop(&out, &id))["clicks"].clone();
+        let got: Vec<_> = clicks
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    number(&c["x"]),
+                    number(&c["y"]),
+                    c["button"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(got, [(60, 150, "left"), (90, 160, "right")]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_minimized_window_is_listed_and_refused() {
+        let (window, entry) = TestWindow::managed("min", GREEN);
+        window.minimize();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while wait_for_window(&title("min"))["minimized"] != true {
+            assert!(Instant::now() < deadline, "not minimized");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let id = entry["id"].to_string();
+        let (code, error) = error(&record("min", &["--window-id", &id, "--duration", "1s"]));
+        let code = (code, error["code"].as_str());
+        assert_eq!(code, (Some(1), Some("target_minimized")));
+    }
+
+    #[test]
+    #[ignore]
+    fn closing_the_window_ends_the_recording() {
+        let (window, entry) = TestWindow::managed("close", GREEN);
+        let out = out_dir("close");
+        let id = start(&out, &entry);
+        std::thread::sleep(Duration::from_millis(500));
+        drop(window);
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(stop(&out, &id)["stop_reason"], "window_closed");
+    }
+
+    #[test]
+    #[ignore]
+    fn two_matching_windows_are_ambiguous_and_none_is_not_found() {
+        let _a = TestWindow::managed("dup-a", GREEN);
+        let _b = TestWindow::managed("dup-b", GREEN);
+        for (text, expected) in [
+            (title("dup"), "ambiguous_target"),
+            ("zzz-no-such-window".into(), "target_not_found"),
+        ] {
+            let (code, error) = error(&record("dup", &["--window", &text, "--duration", "1s"]));
+            assert_eq!((code, error["code"].as_str()), (Some(1), Some(expected)));
+        }
     }
 }

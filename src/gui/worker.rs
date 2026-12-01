@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::state::{Action, Event};
 use crate::control;
-use crate::model::FrameSelection;
+use crate::model::{FrameSelection, WindowInfo};
 
 /// Runs one action against recdr and returns the event that reports the outcome.
 /// `Quit` returns None: the windows part handles it.
@@ -13,7 +13,11 @@ pub fn perform(out: &Path, action: Action) -> Option<Event> {
     let outcome = match action {
         Action::Quit => return None,
         Action::ListMonitors => control::list_monitors().map(|list| Event::Monitors(list.monitors)),
-        Action::ListWindows => control::list_windows().map(|list| Event::Windows(list.windows)),
+        Action::ListWindows => control::list_windows().map(|list| {
+            // Not the app's own toolbar and frame.
+            let others = |w: &WindowInfo| w.pid != std::process::id();
+            Event::Windows(list.windows.into_iter().filter(others).collect())
+        }),
         Action::Start(request) => request
             .into_options()
             .and_then(control::start)
