@@ -26,6 +26,12 @@ use crate::error::{Error, Result};
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
+/// Asks a process to end. Only X displays use this, and Windows has none.
+pub fn terminate(_pid: u32, _force: bool) {}
+
+/// Windows has no X displays; nothing reads DISPLAY.
+pub fn set_display(_display: &str) {}
+
 /// Makes every rectangle this process sees physical pixels. A failure (already set,
 /// or an old Windows build) is ignored: coordinates are then scaled, not wrong in kind.
 pub fn set_dpi_aware() {
@@ -59,7 +65,12 @@ pub fn process_started(pid: u32) -> Option<u64> {
 
 /// Starts `exe` with no console and no inherited standard handles, its stderr going
 /// to `stderr`, and returns its process id.
-pub fn spawn_detached(exe: &Path, args: &[&OsStr], stderr: File) -> Result<u32> {
+pub fn spawn_detached(
+    exe: &Path,
+    args: &[&OsStr],
+    env: &[(&str, &OsStr)],
+    stderr: File,
+) -> Result<u32> {
     // Without this, a caller reading our stdout to end of file would wait for the
     // child too, because the child would hold an inherited copy of the pipe.
     let handles = [
@@ -75,6 +86,7 @@ pub fn spawn_detached(exe: &Path, args: &[&OsStr], stderr: File) -> Result<u32> 
     set_inherit(&handles, false);
     let spawned = Command::new(exe)
         .args(args)
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr))

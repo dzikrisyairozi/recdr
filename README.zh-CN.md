@@ -112,6 +112,24 @@ MP4 输出在 Windows（Media Foundation）和 macOS（AVFoundation）上使用�
 - 点击来自 RECORD 扩展，只请求鼠标按键。没有这个扩展时录制仍会进行，只是不记录点击，并在 stderr 上说明。
 - `recdr gui` 包含在 GNU 目标的构建中（`cargo install recdr`、`cargo build`），不包含在安装脚本和 Homebrew 下载的静态 release 二进制文件中：应用要加载系统的 X11 和 OpenGL 库，静态二进制文件做不到。
 
+<a id="a-display-for-an-agent"></a>
+### 给 agent 用的显示
+
+`recdr display up` 会启动一个属于 recdr 自己的 X 显示，默认是 `:99`，也可以用 `--display` 指定其他编号：包括 Xvfb、openbox（让窗口可以被列出和摆放），以及在 127.0.0.1 上以只读方式提供画面的 x11vnc。agent 在那里工作并被录制，而你的屏幕、鼠标和键盘仍然归你自己使用。需要先 `sudo apt install xvfb openbox x11vnc`；使用 `--no-vnc` 则不启动 x11vnc。
+
+```
+recdr display up                       # {"display":":99","size":"1280x800","vnc":"127.0.0.1:5999","running":true}
+recdr display watch                    # a view-only TigerVNC viewer on your own screen
+DISPLAY=:99 google-chrome --user-data-dir=/tmp/agent-chrome http://localhost:5174 &
+recdr --display :99 start --monitor 0 --format mp4 --max-duration 60m
+recdr --display :99 record --window Chrome --duration 10s
+recdr display status
+recdr display down
+claude mcp add recdr -- recdr --display :99 mcp    # the MCP server sees only that display
+```
+
+`--display` 适用于所有命令，也会传给 `start` 启动的录制器以及 `--` 之后的命令。`display up` 接受 `--size`（默认 1280x800）和 `--vnc-port`（默认 5900 加上显示编号）。已经启动的显示会保持原来的尺寸；再次执行 `up` 只会重启已经停止的部分。`down` 会停止 `up` 启动的程序，因此请先停止该显示上的录制，其上的程序也会失去显示。recdr 把这些程序的 id 和日志保存在 `~/.local/state/recdr/displays/`。`watch` 需要 TigerVNC 的 `xtigervncviewer` 或 `vncviewer`；其他查看器可以连接 `up` 打印的地址。被其他 X 服务器占用的显示会被拒绝并返回 `display_failed`。
+
 测试环境：Ubuntu 22.04.5 LTS（内核 6.8，x86_64），X11 上的 KDE Plasma 5.24.7 和 KWin，一台 160 DPI 的 1920x1080 显示器，Intel Core i5-1135G7 和 Iris Xe 显卡（Mesa 23.2.1），ffmpeg 4.4.2。测试了窗口和区域录制、GIF 和 MP4，以及应用的取景框和工具栏能在正确位置打开。显示器录制、点击位置，以及在应用中移动、录制和编辑，是用同一版本的 KWin 在虚拟显示（Xvfb）上测试的；桌面测试在那里用 openbox 也能通过。其他发行版和桌面环境以及多显示器尚未试过。
 
 <a id="macos-permissions"></a>
@@ -142,9 +160,12 @@ recdr status [<id>]                 State of one recording, or of all in the out
 recdr frames <id> (--at 1200ms,2s | --every 500ms | --keyframes) [--max-width 1024]
 recdr export <id> --file <out.gif|out.mp4> [--from 2s] [--until 5s] [--crop x,y,w,h]
 recdr gui                           Open the desktop app (Windows, macOS, Linux X11)
+recdr display up|down|status|watch  Run an X display for an agent and watch it (Linux)
 recdr mcp                           Run the MCP server on stdio
 recdr update [--check]              Install the newest release over this binary
 ```
+
+`--display :N` 放在命令之前或之后都可以，它让命令使用该 X 显示，而不是 `DISPLAY`（Linux）。
 
 每个命令都在 stdout 上打印一个 JSON 对象并以 0 退出。失败时在 stderr 上打印 `{"error":{"code":"...","message":"..."}}` 并以 1 退出，用法错误则以 2 退出。
 
@@ -297,6 +318,7 @@ $ recdr tabs --cdp ws://127.0.0.1:53122/devtools/browser/0e2d5f44-...
 | `encode_failed` | 写入 GIF 或 MP4 失败，或者在录制前发现系统没有可用的 H.264 编码器。 |
 | `unsupported_platform` | 在没有 X11 会话的 Linux 上使用 `windows`、`monitors`、`gui` 或桌面目标，或在不含桌面应用的构建中使用 `gui`。 |
 | `permission_denied` | macOS 没有授予启动 recdr 的程序屏幕录制权限。 |
+| `display_failed` | `recdr display` 无法启动或停止显示：缺少某个程序、显示已被占用，或其中某个程序退出了；消息中会说明是哪一种。 |
 | `cdp_connect_failed` | 无法连接到浏览器，浏览器不支持 CDP，或 30 秒内没有响应。 |
 | `managed_install` | 对 Homebrew 或 cargo 安装的副本执行 `recdr update`；消息中会给出应当运行的命令。 |
 | `update_failed` | `recdr update` 无法读取最新版本、无法下载安装脚本，或者脚本执行失败；消息中会说明是哪一种。 |
@@ -309,6 +331,7 @@ $ recdr tabs --cdp ws://127.0.0.1:53122/devtools/browser/0e2d5f44-...
 cargo test
 cargo test --test desktop -- --ignored --test-threads=1      # records the real screen; Linux needs X11 and a window manager
 cargo test --test browser -- --ignored --test-threads=1      # starts headless Chrome
+cargo test --test display -- --ignored --test-threads=1      # Linux; starts Xvfb, openbox and x11vnc
 ```
 
 浏览器测试会在默认安装路径查找 Chrome；设置 `RECDR_TEST_CHROME` 可以使用其他二进制文件。
