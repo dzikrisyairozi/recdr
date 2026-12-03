@@ -118,6 +118,12 @@ impl Gui {
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(editing));
         ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(editing));
+        if editing {
+            // A window opened with a fixed size keeps that size as its limits on X11, also
+            // once it may be resized.
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::Vec2::ZERO));
+            ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY));
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
         // The toolbar sits at the screen's edge, so the editor would run off it.

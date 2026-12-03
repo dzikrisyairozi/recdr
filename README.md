@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/b903fcf5-294d-473d-a2af-de5e2ef5af6f
 
 recdr records a window, a region, a monitor or a Chrome tab. You get a GIF or MP4. **Your agent gets the frames that changed**, plus a contact sheet and a change log, over a CLI or MCP.
 
-Windows and macOS for windows, regions and monitors. Windows, macOS and Linux for browser tabs.
+Windows, macOS and Linux (X11) for windows, regions and monitors. Windows, macOS and Linux for browser tabs.
 
 It exists because browser tools give an agent screenshots, not recordings. With recdr an agent can start a recording, run a test or click through a flow, stop, and look at what happened.
 
@@ -87,7 +87,7 @@ recdr record --cdp chrome --tab checkout --duration 10s
 
 For contributors, or to run recdr from a checkout.
 
-Requires Rust 1.98 or later. Desktop targets (windows, regions, monitors) need Windows 10 1903 or later (Windows 11 recommended) or macOS 14 or later. Building on macOS needs Xcode's command line tools (`xcode-select --install`); full Xcode is not needed. Tab targets run on Windows, Linux and macOS and need a Chromium-based browser with remote debugging switched on.
+Requires Rust 1.98 or later. Desktop targets (windows, regions, monitors) need Windows 10 1903 or later (Windows 11 recommended) macOS 14 or later, or Linux with an X11 session. Building on macOS needs Xcode's command line tools (`xcode-select --install`); full Xcode is not needed. Tab targets run on Windows, Linux and macOS and need a Chromium-based browser with remote debugging switched on.
 
 ```
 cargo build --release
@@ -97,7 +97,18 @@ The binary is `target/release/recdr` (`recdr.exe` on Windows).
 
 MP4 output uses the H.264 encoder of the system on Windows (Media Foundation) and macOS (AVFoundation), and `ffmpeg` on `PATH` on Linux. Windows "N" editions have no Media Foundation encoder until the Media Feature Pack is installed. On Windows every MP4 is at least 160 by 120 (smaller recordings get black columns and rows) and carries a silent AAC track, both from the `windows-capture` encoder.
 
-On Linux, `windows`, `monitors` and the desktop targets fail with `unsupported_platform`. A command after `--` runs without a shell there, so write `-- sh -c "npm test && echo done"` when you need one.
+A command after `--` runs without a shell on Linux, so write `-- sh -c "npm test && echo done"` when you need one.
+
+### Linux
+
+Desktop targets need an X11 session: an X server with the RANDR 1.5, Composite and XFixes extensions, and `DISPLAY` set. On Wayland, and without a display, `windows`, `monitors` and the desktop targets fail with `unsupported_platform`; tab targets work everywhere. Nothing has to be installed for them, and the release binary has them.
+
+- A window is recorded as it draws itself, also while other windows cover it. The title bar and borders that the window manager adds are left out, because a compositor draws them on the screen and not in the window.
+- `minimized` in `recdr windows` is true for any window that is not on screen. Such a window is refused with `target_minimized`; one that is minimized later stores no frames for that time.
+- Clicks come from the RECORD extension, which is asked for mouse buttons only. Without it a recording runs without clicks and says so on stderr.
+- `recdr gui` is in builds for the GNU target (`cargo install recdr`, `cargo build`), not in the static release binary that the install script and Homebrew download: the app loads the system's X11 and OpenGL libraries, which a static binary cannot.
+
+Tested on Ubuntu 22.04.5 LTS (kernel 6.8, x86_64) with KDE Plasma 5.24.7 and KWin on X11, one 1920x1080 monitor at 160 DPI, Intel Core i5-1135G7 with Iris Xe graphics (Mesa 23.2.1) and ffmpeg 4.4.2: window and region recording, GIF and MP4, and that the app's frame and toolbar open in place. Monitor recording, click positions, and moving, recording and editing in the app were tested with the same KWin on a virtual display (Xvfb), where the desktop tests also pass with openbox. Other distributions and desktops, and more than one monitor, have not been tried.
 
 ### macOS permissions
 
@@ -124,7 +135,7 @@ recdr mark   <id> "<label>"         Add a labelled marker at the current time
 recdr status [<id>]                 State of one recording, or of all in the output root
 recdr frames <id> (--at 1200ms,2s | --every 500ms | --keyframes) [--max-width 1024]
 recdr export <id> --file <out.gif|out.mp4> [--from 2s] [--until 5s] [--crop x,y,w,h]
-recdr gui                           Open the desktop app (Windows and macOS)
+recdr gui                           Open the desktop app (Windows, macOS, Linux X11)
 recdr mcp                           Run the MCP server on stdio
 recdr update [--check]              Install the newest release over this binary
 ```
@@ -201,7 +212,7 @@ It prints `{"path", "width", "height", "duration_ms", "frames"}`; for an MP4 the
 
 ## The app
 
-`recdr gui` opens a frame and a toolbar on top of other windows, on Windows and macOS. Move the frame by dragging the toolbar, resize it by its edges and corners, or pick a window in the target menu to put the frame around it. Record and Stop record what is inside the frame; the frame turns red while it records. Stop opens an editor that plays the recording, trims it with the two handles on the timeline, crops it with a rectangle dragged on the picture, and saves a GIF or MP4 through `recdr export`. "New recording" goes back to the frame.
+`recdr gui` opens a frame and a toolbar on top of other windows, on Windows, macOS and Linux (X11; see [Linux](#linux)). Move the frame by dragging the toolbar, resize it by its edges and corners, or pick a window in the target menu to put the frame around it. Record and Stop record what is inside the frame; the frame turns red while it records. Stop opens an editor that plays the recording, trims it with the two handles on the timeline, crops it with a rectangle dragged on the picture, and saves a GIF or MP4 through `recdr export`. "New recording" goes back to the frame.
 
 The app writes recordings with `--format none` into the output root, `./.recdr` by default, so a shortcut to it should pass `--out`. Every recording it makes is an ordinary recording: `recdr status`, `frames` and `export` work on it, and `recdr stop <id>` from a terminal ends it and opens the editor.
 
@@ -271,7 +282,7 @@ Clicks in a tab come from the page: recdr adds a listener for mouse presses to t
 | `too_many_frames` | `get_frames` would return more than 8 frames. |
 | `capture_failed` | The capture source failed. |
 | `encode_failed` | Writing the GIF or MP4 failed, or, before recording, the system has no H.264 encoder that works. |
-| `unsupported_platform` | `windows`, `monitors` or a desktop target on Linux. |
+| `unsupported_platform` | `windows`, `monitors`, `gui` or a desktop target on Linux without an X11 session, or `gui` in a build without the app. |
 | `permission_denied` | macOS has not given the program that started recdr the Screen Recording permission. |
 | `cdp_connect_failed` | The browser cannot be reached, does not speak CDP, or did not answer within 30 seconds. |
 | `managed_install` | `recdr update` on a copy that Homebrew or cargo installed; the message names the command to run. |
@@ -282,7 +293,7 @@ Clicks in a tab come from the page: recdr adds a listener for mouse presses to t
 
 ```
 cargo test
-cargo test --test desktop -- --ignored --test-threads=1      # Windows and macOS; records the real screen
+cargo test --test desktop -- --ignored --test-threads=1      # records the real screen; Linux needs X11 and a window manager
 cargo test --test browser -- --ignored --test-threads=1      # starts headless Chrome
 ```
 
@@ -324,7 +335,7 @@ Tools: `list_windows`, `list_monitors`, `list_tabs`, `start_recording`, `stop_re
 - Keyboard input is never recorded.
 - The MP4 path on a Windows "N" edition without the Media Feature Pack has not been tried. recdr checks for a working encoder before it records, so the expected result is `encode_failed` before anything is captured.
 - The tests check MP4 files by their headers and by decoding frames with ffmpeg. A Windows MP4 plays in Chrome and opens in the Windows media stack; QuickTime Player and Safari have not been checked yet.
-- The app needs Windows or macOS; on Linux `recdr gui` fails with `unsupported_platform`. It records a region or a window, not a monitor or a tab. A frame put around a window stays where it was put when the window moves.
+- The app needs Windows, macOS or an X11 session on Linux. It records a region or a window, not a monitor or a tab. A frame put around a window stays where it was put when the window moves.
 - On Windows 11 each of the app's four border windows has a thin gray outline and rounded ends drawn by the system, which egui cannot switch off.
 - On macOS, how the frame behaves over a full-screen application (which has its own Space) has not been tried.
 

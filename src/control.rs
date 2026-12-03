@@ -31,6 +31,12 @@ pub fn export(options: ExportOptions) -> Result<ExportResult> {
     export::run(&RecordingDir::open(&options.out, &options.id)?, &options)
 }
 
+/// The pointer's place on the screen in pixels, on systems where a window's own events do
+/// not tell it.
+pub fn pointer() -> Option<(i32, i32)> {
+    capture::pointer()
+}
+
 pub fn list_windows() -> Result<WindowList> {
     Ok(WindowList {
         windows: capture::list_windows()?,

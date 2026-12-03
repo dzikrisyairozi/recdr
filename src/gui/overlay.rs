@@ -5,6 +5,7 @@ use eframe::egui::{self, CursorIcon, Id, Sense, Ui, ViewportBuilder, ViewportId}
 
 use super::geometry::{self, BORDER, Edge, GRIP, TOOLBAR_POINTS};
 use super::state::{App, Event, Screen};
+use crate::control;
 use crate::model::Rect;
 
 const IDLE: egui::Color32 = egui::Color32::from_rgb(0, 120, 215);
@@ -13,6 +14,8 @@ const RECORDING: egui::Color32 = egui::Color32::from_rgb(220, 0, 0);
 /// two of an undecorated window is covered by the outline egui-winit asks the system to
 /// draw (its "undecorated shadow"), so a line at the very edge would not show.
 const GAP: u32 = 2;
+/// How often a border window's place is asked for again.
+const PLACE_TRIES: u32 = 10;
 /// Room for the target menu's list, in points. egui keeps a popup inside its window, so
 /// the toolbar window grows by this much while the list is open.
 const LIST_POINTS: f32 = 240.0;
@@ -47,8 +50,11 @@ pub fn show(ui: &mut Ui, app: &App, now_ms: u64) -> Vec<Event> {
 }
 
 /// The pointer's position on the screen, in pixels: the window's place on the screen
-/// plus the pointer's place in the window.
+/// plus the pointer's place in the window, unless the system is the one to ask.
 fn pointer_on_screen(ui: &Ui) -> Option<(i32, i32)> {
+    if let Some(pointer) = control::pointer() {
+        return Some(pointer);
+    }
     let scale = f64::from(ui.ctx().pixels_per_point());
     ui.input(|input| {
         let inner = input.viewport().inner_rect?;
@@ -120,6 +126,7 @@ fn border(
     };
     let id = ViewportId::from_hash_of(("recdr-border", side));
     ctx.show_viewport_immediate(id, builder, |ui, _| {
+        hold_place(ui, side, place.min);
         let color = if recording { RECORDING } else { IDLE };
         ui.painter()
             .rect_filled(points(&line, app.scale), 0.0, color);
@@ -164,6 +171,29 @@ fn border(
             }
         }
     });
+}
+
+/// Asks for a border window's place again when it is elsewhere. A window manager may keep
+/// a window that is moved and then made smaller where the larger one fitted the screen.
+/// Asked a few times for each place, so a window manager that refuses it is left alone.
+fn hold_place(ui: &Ui, side: usize, place: egui::Pos2) {
+    let Some(outer) = ui.input(|input| input.viewport().outer_rect) else {
+        return;
+    };
+    let key = Id::unique(("border-place", side));
+    let (asked, tries) = ui
+        .data(|data| data.get_temp::<(egui::Pos2, u32)>(key))
+        .unwrap_or((place, 0));
+    let tries = if asked == place { tries } else { 0 };
+    if (outer.min - place).length() <= 0.5 || tries >= PLACE_TRIES {
+        ui.data_mut(|data| data.insert_temp(key, (place, tries)));
+        return;
+    }
+    ui.data_mut(|data| data.insert_temp(key, (place, tries + 1)));
+    ui.ctx()
+        .send_viewport_cmd(egui::ViewportCommand::OuterPosition(place));
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(50));
 }
 
 fn cursor(edge: Edge) -> CursorIcon {
