@@ -470,6 +470,10 @@ mod tests {
 
     #[test]
     fn programs_are_found_on_path() {
+        // A display needs X11, and only there is `sh` sure to be on PATH.
+        if !capture::X11 {
+            return;
+        }
         assert!(find("sh").is_some());
         assert!(find("no-such-program-recdr").is_none());
     }
