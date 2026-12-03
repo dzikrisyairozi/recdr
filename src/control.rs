@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 
 use crate::analyze;
 use crate::capture;
+use crate::display;
 use crate::encode;
 use crate::error::{Error, Result};
 use crate::export;
 use crate::model::{
-    Endpoint, ExportOptions, ExportResult, Format, FrameList, FrameSelection, MarkAck, MonitorList,
-    RecordOptions, RecordingResult, StartInfo, State, Status, StatusEntry, StatusList, TabList,
-    Target, UpdateCheck, UpdateResult, WindowList,
+    DisplayInfo, DisplayList, DisplayOptions, Endpoint, ExportOptions, ExportResult, Format,
+    FrameList, FrameSelection, MarkAck, MonitorList, RecordOptions, RecordingResult, StartInfo,
+    State, Status, StatusEntry, StatusList, TabList, Target, UpdateCheck, UpdateResult, WindowList,
 };
 use crate::platform;
 use crate::recorder;
@@ -89,6 +90,7 @@ pub fn start(options: RecordOptions) -> Result<StartInfo> {
     let pid = platform::spawn_detached(
         &exe,
         &[OsStr::new("_recorder"), dir.path().as_os_str()],
+        &[],
         dir.log_file()?,
     )?;
     let begun = Instant::now();
@@ -290,6 +292,37 @@ fn prepare(options: RecordOptions) -> Result<RecordingDir> {
         error: None,
     })?;
     Ok(dir)
+}
+
+/// Makes every later command of this process, and the recorders and commands it starts,
+/// use the X display `display` (checked, such as ":99") instead of the one in DISPLAY.
+/// Call it before anything else.
+pub fn use_display(display: &str) -> Result<()> {
+    if !capture::X11 {
+        return Err(Error::UnsupportedPlatform);
+    }
+    platform::set_display(display);
+    Ok(())
+}
+
+/// Starts an X display of recdr's own, or the parts of it that stopped.
+pub fn display_up(options: &DisplayOptions) -> Result<DisplayInfo> {
+    display::up(options)
+}
+
+/// Stops a display that `display_up` started.
+pub fn display_down(display: &str, number: u32) -> Result<DisplayInfo> {
+    display::down(display, number)
+}
+
+/// The displays recdr started that are running.
+pub fn display_status() -> Result<DisplayList> {
+    display::status()
+}
+
+/// Opens a view-only VNC viewer on a display that `display_up` started.
+pub fn display_watch(display: &str, number: u32) -> Result<DisplayInfo> {
+    display::watch(display, number)
 }
 
 /// Compares this binary with the newest release without changing anything.

@@ -7,8 +7,8 @@ use serde::Deserialize;
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Endpoint, ExportOptions, FakeKind, Format, FrameSelection, RecordOptions, Rect, TabQuery,
-    TabTarget, Target,
+    DisplayOptions, Endpoint, ExportOptions, FakeKind, Format, FrameSelection, RecordOptions, Rect,
+    TabQuery, TabTarget, Target,
 };
 use crate::time::parse_time;
 
@@ -18,6 +18,74 @@ pub const DEFAULT_MAX_SIZE: &str = "2GB";
 pub const DEFAULT_FORMAT: &str = "gif";
 pub const DEFAULT_OUT: &str = ".recdr";
 pub const FAKE_SOURCE_ENV: &str = "RECDR_FAKE_SOURCE";
+pub const DEFAULT_DISPLAY: &str = ":99";
+pub const DEFAULT_DISPLAY_SIZE: &str = "1280x800";
+/// A VNC server for display N listens on 5900 + N by convention.
+const VNC_BASE_PORT: u32 = 5900;
+
+/// What a user asked `recdr display up` for, before validation.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DisplayRequest {
+    pub display: Option<String>,
+    pub size: Option<String>,
+    pub vnc_port: Option<u16>,
+    pub no_vnc: bool,
+}
+
+impl DisplayRequest {
+    pub fn into_options(self) -> Result<DisplayOptions> {
+        let (display, number) = parse_display(self.display.as_deref().unwrap_or(DEFAULT_DISPLAY))?;
+        let (width, height) =
+            parse_display_size(self.size.as_deref().unwrap_or(DEFAULT_DISPLAY_SIZE))?;
+        if self.no_vnc && self.vnc_port.is_some() {
+            return Err(usage("give --vnc-port or --no-vnc, not both"));
+        }
+        let vnc_port = if self.no_vnc {
+            None
+        } else {
+            match self.vnc_port {
+                Some(0) => return Err(usage("--vnc-port must be between 1 and 65535")),
+                Some(port) => Some(port),
+                None => Some(u16::try_from(VNC_BASE_PORT + number).map_err(|_| {
+                    usage("this display's VNC port would be over 65535; give --vnc-port")
+                })?),
+            }
+        };
+        Ok(DisplayOptions {
+            display,
+            number,
+            width,
+            height,
+            vnc_port,
+        })
+    }
+}
+
+/// `:99` or `99`, a display on this machine, to `:99` and its number.
+pub fn parse_display(text: &str) -> Result<(String, u32)> {
+    let digits = text.strip_prefix(':').unwrap_or(text);
+    let digits = digits.strip_suffix(".0").unwrap_or(digits);
+    match digits.parse::<u32>() {
+        Ok(number) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
+            Ok((format!(":{number}"), number))
+        }
+        _ => Err(Error::Usage(format!(
+            "{text:?} is not a display on this machine; use a number such as :99"
+        ))),
+    }
+}
+
+/// `1280x800`, each side between 64 and 8192.
+pub fn parse_display_size(text: &str) -> Result<(u32, u32)> {
+    let bad = || {
+        Error::Usage(format!(
+            "{text:?} is not a size; use width x height, such as 1280x800"
+        ))
+    };
+    let (w, h) = text.split_once('x').ok_or_else(bad)?;
+    let side = |s: &str| s.parse::<u32>().ok().filter(|n| (64..=8192).contains(n));
+    Ok((side(w).ok_or_else(bad)?, side(h).ok_or_else(bad)?))
+}
 
 /// What a user asked for, before validation. Every field is optional so the CLI
 /// and the MCP server can fill it from their own input shapes.
@@ -318,6 +386,55 @@ pub fn parse_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn displays_and_their_sizes() {
+        assert_eq!(parse_display(":99").unwrap(), (":99".into(), 99));
+        assert_eq!(parse_display("7").unwrap(), (":7".into(), 7));
+        assert_eq!(parse_display(":3.0").unwrap(), (":3".into(), 3));
+        for bad in ["", ":", "host:0", ":x", ":-1", ":1.1"] {
+            assert_eq!(parse_display(bad).unwrap_err().code(), "usage", "{bad}");
+        }
+        assert_eq!(parse_display_size("1280x800").unwrap(), (1280, 800));
+        for bad in ["1280", "x800", "10x10", "1280x99999", "axb"] {
+            assert_eq!(
+                parse_display_size(bad).unwrap_err().code(),
+                "usage",
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_display_request_gets_the_conventional_vnc_port() {
+        let options = DisplayRequest::default().into_options().unwrap();
+        assert_eq!(
+            options,
+            DisplayOptions {
+                display: ":99".into(),
+                number: 99,
+                width: 1280,
+                height: 800,
+                vnc_port: Some(5999),
+            }
+        );
+        let none = DisplayRequest {
+            no_vnc: true,
+            ..Default::default()
+        };
+        assert_eq!(none.into_options().unwrap().vnc_port, None);
+        let both = DisplayRequest {
+            no_vnc: true,
+            vnc_port: Some(6000),
+            ..Default::default()
+        };
+        assert_eq!(both.into_options().unwrap_err().code(), "usage");
+        let far = DisplayRequest {
+            display: Some(":70000".into()),
+            ..Default::default()
+        };
+        assert_eq!(far.into_options().unwrap_err().code(), "usage");
+    }
 
     fn usage_message(text: &str) -> String {
         let error = parse_endpoint(text).unwrap_err();

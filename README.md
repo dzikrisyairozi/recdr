@@ -108,6 +108,23 @@ Desktop targets need an X11 session: an X server with the RANDR 1.5, Composite a
 - Clicks come from the RECORD extension, which is asked for mouse buttons only. Without it a recording runs without clicks and says so on stderr.
 - `recdr gui` is in builds for the GNU target (`cargo install recdr`, `cargo build`), not in the static release binary that the install script and Homebrew download: the app loads the system's X11 and OpenGL libraries, which a static binary cannot.
 
+### A display for an agent
+
+`recdr display up` starts an X display of its own, `:99` unless `--display` names another: Xvfb, openbox (so windows can be listed and placed), and x11vnc serving it view-only on 127.0.0.1. An agent works there, recorded, while your screen, pointer and keyboard stay yours. It needs `sudo apt install xvfb openbox x11vnc`, and `--no-vnc` leaves out x11vnc.
+
+```
+recdr display up                       # {"display":":99","size":"1280x800","vnc":"127.0.0.1:5999","running":true}
+recdr display watch                    # a view-only TigerVNC viewer on your own screen
+DISPLAY=:99 google-chrome --user-data-dir=/tmp/agent-chrome http://localhost:5174 &
+recdr --display :99 start --monitor 0 --format mp4 --max-duration 60m
+recdr --display :99 record --window Chrome --duration 10s
+recdr display status
+recdr display down
+claude mcp add recdr -- recdr --display :99 mcp    # the MCP server sees only that display
+```
+
+`--display` works with every command and reaches the recorder `start` spawns and the command after `--`. `display up` takes `--size` (default 1280x800) and `--vnc-port` (default 5900 plus the display's number). A display that is up keeps its size; `up` again restarts only a part that stopped. `down` stops what `up` started, so stop recordings of that display first, and the programs on it lose their display. recdr keeps the programs' ids and logs in `~/.local/state/recdr/displays/`. `watch` needs `xtigervncviewer` or `vncviewer` from TigerVNC; any other viewer can connect to the address `up` prints. A display another X server has is refused with `display_failed`.
+
 Tested on Ubuntu 22.04.5 LTS (kernel 6.8, x86_64) with KDE Plasma 5.24.7 and KWin on X11, one 1920x1080 monitor at 160 DPI, Intel Core i5-1135G7 with Iris Xe graphics (Mesa 23.2.1) and ffmpeg 4.4.2: window and region recording, GIF and MP4, and that the app's frame and toolbar open in place. Monitor recording, click positions, and moving, recording and editing in the app were tested with the same KWin on a virtual display (Xvfb), where the desktop tests also pass with openbox. Other distributions and desktops, and more than one monitor, have not been tried.
 
 ### macOS permissions
@@ -136,9 +153,12 @@ recdr status [<id>]                 State of one recording, or of all in the out
 recdr frames <id> (--at 1200ms,2s | --every 500ms | --keyframes) [--max-width 1024]
 recdr export <id> --file <out.gif|out.mp4> [--from 2s] [--until 5s] [--crop x,y,w,h]
 recdr gui                           Open the desktop app (Windows, macOS, Linux X11)
+recdr display up|down|status|watch  Run an X display for an agent and watch it (Linux)
 recdr mcp                           Run the MCP server on stdio
 recdr update [--check]              Install the newest release over this binary
 ```
+
+`--display :N`, before or after the command, makes it work on that X display instead of `DISPLAY` (Linux).
 
 Every command prints one JSON object on stdout and exits 0. A failure prints `{"error":{"code":"...","message":"..."}}` on stderr and exits 1, or 2 for a usage error.
 
@@ -284,6 +304,7 @@ Clicks in a tab come from the page: recdr adds a listener for mouse presses to t
 | `encode_failed` | Writing the GIF or MP4 failed, or, before recording, the system has no H.264 encoder that works. |
 | `unsupported_platform` | `windows`, `monitors`, `gui` or a desktop target on Linux without an X11 session, or `gui` in a build without the app. |
 | `permission_denied` | macOS has not given the program that started recdr the Screen Recording permission. |
+| `display_failed` | `recdr display` could not start or stop a display: a program is missing, the display is taken, or one of its programs exited; the message says which. |
 | `cdp_connect_failed` | The browser cannot be reached, does not speak CDP, or did not answer within 30 seconds. |
 | `managed_install` | `recdr update` on a copy that Homebrew or cargo installed; the message names the command to run. |
 | `update_failed` | `recdr update` could not read the latest version, download the install script, or the script failed; the message says which. |
@@ -295,6 +316,7 @@ Clicks in a tab come from the page: recdr adds a listener for mouse presses to t
 cargo test
 cargo test --test desktop -- --ignored --test-threads=1      # records the real screen; Linux needs X11 and a window manager
 cargo test --test browser -- --ignored --test-threads=1      # starts headless Chrome
+cargo test --test display -- --ignored --test-threads=1      # Linux; starts Xvfb, openbox and x11vnc
 ```
 
 The browser tests find Chrome at its default install path; set `RECDR_TEST_CHROME` to use another binary.

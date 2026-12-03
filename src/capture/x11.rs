@@ -798,6 +798,11 @@ pub fn pointer() -> Option<(i32, i32)> {
     Some((reply.root_x.into(), reply.root_y.into()))
 }
 
+/// Whether an X server takes connections on `display`.
+pub fn display_ready(display: &str) -> bool {
+    x11rb::connect(Some(display)).is_ok()
+}
+
 /// A connection of the click recorder's own.
 pub(super) fn connect() -> std::result::Result<RustConnection, ConnectionError> {
     x11rb::connect(None)

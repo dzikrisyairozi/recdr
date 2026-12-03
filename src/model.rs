@@ -363,6 +363,35 @@ pub struct MarkAck {
     pub label: String,
 }
 
+/// A checked request for an X display of recdr's own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DisplayOptions {
+    /// As X names it, such as ":99".
+    pub display: String,
+    pub number: u32,
+    pub width: u32,
+    pub height: u32,
+    /// The VNC server's port on 127.0.0.1; None for no server.
+    pub vnc_port: Option<u16>,
+}
+
+/// What `recdr display up`, `down` and `watch` print.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplayInfo {
+    pub display: String,
+    /// Width by height, such as "1280x800"; empty for a display recdr knows nothing of.
+    pub size: String,
+    /// Where a VNC viewer connects, such as "127.0.0.1:5999", while the server runs.
+    pub vnc: Option<String>,
+    pub running: bool,
+}
+
+/// What `recdr display status` prints.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplayList {
+    pub displays: Vec<DisplayInfo>,
+}
+
 /// What `recdr update --check` prints.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateCheck {

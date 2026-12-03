@@ -6,11 +6,15 @@ use serde::Serialize;
 
 use crate::control;
 use crate::error::{Error, Result};
-use crate::request::{self, ExportRequest, RecordRequest};
+use crate::request::{self, DisplayRequest, ExportRequest, RecordRequest};
 
 #[derive(Parser)]
 #[command(name = "recdr", version, about = "Screen recorder for AI agents")]
 struct Cli {
+    /// X display to work on, such as :99, instead of DISPLAY (Linux). For `display`, the
+    /// display to manage [default: :99]
+    #[arg(long, global = true)]
+    display: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -45,6 +49,9 @@ enum Command {
     Gui(GuiCmd),
     /// Install the newest release over this binary
     Update(UpdateCmd),
+    /// Run an X display of recdr's own for an agent, and watch it (Linux)
+    #[command(subcommand)]
+    Display(DisplayCmd),
     /// The background recorder that `start` spawns
     #[command(name = "_recorder", hide = true)]
     Recorder { dir: PathBuf },
@@ -209,6 +216,31 @@ struct GuiCmd {
     out: Option<PathBuf>,
 }
 
+#[derive(Subcommand)]
+enum DisplayCmd {
+    /// Start Xvfb, openbox and a view-only VNC server on 127.0.0.1
+    Up(DisplayUpCmd),
+    /// Stop a display that `display up` started
+    Down,
+    /// List the displays that `display up` started
+    Status,
+    /// Open a view-only VNC viewer on your own screen
+    Watch,
+}
+
+#[derive(Args)]
+struct DisplayUpCmd {
+    /// Width x height [default: 1280x800]
+    #[arg(long)]
+    size: Option<String>,
+    /// VNC server port on 127.0.0.1 [default: 5900 + the display's number]
+    #[arg(long)]
+    vnc_port: Option<u16>,
+    /// Start no VNC server
+    #[arg(long)]
+    no_vnc: bool,
+}
+
 #[derive(Args)]
 struct UpdateCmd {
     /// Only report whether a newer release exists
@@ -264,6 +296,15 @@ pub fn run(serve_mcp: fn() -> Result<()>, open_gui: fn(PathBuf) -> Result<()>) -
         }
         Err(e) => return fail(&Error::Usage(e.to_string().trim().to_owned())),
     };
+    let display = cli.display;
+    if let Some(name) = &display
+        && !matches!(cli.command, Command::Display(_))
+    {
+        let chosen = request::parse_display(name).and_then(|(d, _)| control::use_display(&d));
+        if let Err(e) = chosen {
+            return fail(&e);
+        }
+    }
     // Some(json) is printed on stdout; None prints nothing.
     let outcome: Result<Option<String>> = match cli.command {
         Command::Windows => text(control::list_windows()),
@@ -311,6 +352,25 @@ pub fn run(serve_mcp: fn() -> Result<()>, open_gui: fn(PathBuf) -> Result<()>) -
             .map(|()| None),
         Command::Update(cmd) if cmd.check => text(control::update_check()),
         Command::Update(_) => text(control::update()),
+        Command::Display(DisplayCmd::Up(cmd)) => text(
+            DisplayRequest {
+                display,
+                size: cmd.size,
+                vnc_port: cmd.vnc_port,
+                no_vnc: cmd.no_vnc,
+            }
+            .into_options()
+            .and_then(|options| control::display_up(&options)),
+        ),
+        Command::Display(DisplayCmd::Status) => text(control::display_status()),
+        Command::Display(DisplayCmd::Down) => text(
+            request::parse_display(display.as_deref().unwrap_or(request::DEFAULT_DISPLAY))
+                .and_then(|(d, n)| control::display_down(&d, n)),
+        ),
+        Command::Display(DisplayCmd::Watch) => text(
+            request::parse_display(display.as_deref().unwrap_or(request::DEFAULT_DISPLAY))
+                .and_then(|(d, n)| control::display_watch(&d, n)),
+        ),
     };
     match outcome {
         Ok(Some(text)) => {

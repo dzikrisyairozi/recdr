@@ -23,7 +23,7 @@ jobs:
       # ffmpeg is the MP4 encoder on Linux. On macOS it only decodes a frame for the
       # pixel check; Windows needs neither.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb openbox
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb openbox x11vnc
       - if: runner.os == 'macOS'
         run: brew install ffmpeg
       # One test at a time: the recording tests measure frame rates, and the macOS
@@ -52,6 +52,9 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x800x24' sh -c '
             openbox & sleep 2
             cargo test --test desktop -- --ignored --test-threads=1 --show-output'
+      # recdr display starts X servers of its own.
+      - if: runner.os == 'Linux' && !cancelled()
+        run: cargo test --test display -- --ignored --test-threads=1 --show-output
 
   # Runs install.sh against a local copy of the release layout: a fresh install, a
   # second install over it, a pinned version, and a corrupted archive.

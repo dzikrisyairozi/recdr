@@ -41,12 +41,18 @@ fn process_alive(pid: u32) -> bool {
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// Starts `exe` in its own session with no terminal, its stderr going to `stderr`,
-/// and returns its process id.
-pub fn spawn_detached(exe: &Path, args: &[&OsStr], stderr: File) -> Result<u32> {
+/// Starts `exe` in its own session with no terminal, with `env` added to this process's
+/// environment and its stderr going to `stderr`, and returns its process id.
+pub fn spawn_detached(
+    exe: &Path,
+    args: &[&OsStr],
+    env: &[(&str, &OsStr)],
+    stderr: File,
+) -> Result<u32> {
     let mut command = Command::new(exe);
     command
         .args(args)
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr));
@@ -60,6 +66,27 @@ pub fn spawn_detached(exe: &Path, args: &[&OsStr], stderr: File) -> Result<u32> 
         });
     }
     Ok(command.spawn()?.id())
+}
+
+/// Asks a process to end, or ends it at once when `force` is set.
+pub fn terminate(pid: u32, force: bool) {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return;
+    };
+    if pid <= 0 {
+        return;
+    }
+    let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
+    // SAFETY: sends a signal to one process; no memory is shared.
+    unsafe { libc::kill(pid, signal) };
+}
+
+/// Points every later X connection of this process, and of the programs it starts, at
+/// `display`. Called once, before any other thread is started.
+pub fn set_display(display: &str) {
+    // SAFETY: the caller runs this before the process has started a thread, so nothing
+    // reads the environment at the same time.
+    unsafe { std::env::set_var("DISPLAY", display) };
 }
 
 /// Starts the wrapped command with its stdout going to our stderr. No shell: the

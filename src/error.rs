@@ -52,6 +52,8 @@ pub enum Error {
         "this build has no desktop app; on Linux, build recdr with the GNU target (cargo install recdr)"
     )]
     NoApp,
+    #[error("{0}")]
+    DisplayFailed(String),
     #[error("could not connect to the browser: {0}")]
     CdpConnectFailed(String),
     #[error(
@@ -88,6 +90,7 @@ impl Error {
             Error::CaptureFailed(_) => "capture_failed",
             Error::EncodeFailed(_) => "encode_failed",
             Error::UnsupportedPlatform | Error::NoApp => "unsupported_platform",
+            Error::DisplayFailed(_) => "display_failed",
             Error::CdpConnectFailed(_) => "cdp_connect_failed",
             Error::PermissionDenied => "permission_denied",
             Error::ManagedInstall(_) => "managed_install",
@@ -229,13 +232,14 @@ mod tests {
             (Error::EncodeFailed(String::new()), "encode_failed"),
             (Error::UnsupportedPlatform, "unsupported_platform"),
             (Error::NoApp, "unsupported_platform"),
+            (Error::DisplayFailed(String::new()), "display_failed"),
             (Error::CdpConnectFailed(String::new()), "cdp_connect_failed"),
             (Error::PermissionDenied, "permission_denied"),
             (Error::ManagedInstall(String::new()), "managed_install"),
             (Error::UpdateFailed(String::new()), "update_failed"),
             (Error::Io(std::io::Error::other("x")), "io_error"),
         ];
-        assert_eq!(all.len(), 22);
+        assert_eq!(all.len(), 23);
         for (error, code) in &all {
             assert_eq!(error.code(), *code);
             let expected_exit = if *code == "usage" { 2 } else { 1 };

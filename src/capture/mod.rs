@@ -241,6 +241,20 @@ pub fn list_monitors() -> Result<Vec<MonitorInfo>> {
     Err(Error::UnsupportedPlatform)
 }
 
+/// Whether this system has X displays, which `--display` and `recdr display` need.
+pub const X11: bool = cfg!(target_os = "linux");
+
+/// Whether an X server takes connections on `display`.
+#[cfg(target_os = "linux")]
+pub fn display_ready(display: &str) -> bool {
+    x11::display_ready(display)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn display_ready(_display: &str) -> bool {
+    false
+}
+
 /// The pointer's place on the screen in pixels, where the app has to ask for it. On X11
 /// a window that moves under a resting pointer is not told the pointer's new place in it.
 #[cfg(target_os = "linux")]
