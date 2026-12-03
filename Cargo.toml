@@ -54,6 +54,9 @@ rfd = "0.18"
 [target.'cfg(all(target_os = "linux", not(target_env = "musl")))'.dependencies]
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "accesskit", "x11"] }
 rfd = "0.18"
+# accesskit and rfd turn on winit's and rfd's Wayland code. dlopen loads libwayland
+# when it is used instead of linking it, so a build needs no Wayland headers.
+wayland-sys = { version = "0.31", default-features = false, features = ["dlopen"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", features = ["composite", "randr", "record", "shm", "xfixes"] }
